@@ -1,5 +1,7 @@
 struct stat;
 struct rtcdate;
+// Update-by-Ye ：前向声明，供 sysinfo 原型使用
+struct sysinfo;
 
 // system calls
 int fork(void);
@@ -23,6 +25,9 @@ int getpid(void);
 char* sbrk(int);
 int sleep(int);
 int uptime(void);
+// Update-by-Ye ：用户态系统调用声明
+int trace(int);
+int sysinfo(struct sysinfo *);
 
 // ulib.c
 int stat(const char*, struct stat*);

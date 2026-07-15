@@ -105,4 +105,6 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  // Update-by-Ye ：系统调用追踪掩码；bit i 置位则追踪号为 i 的系统调用
+  int mask;
 };

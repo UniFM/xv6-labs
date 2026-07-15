@@ -36,3 +36,6 @@ entry("getpid");
 entry("sbrk");
 entry("sleep");
 entry("uptime");
+# Update-by-Ye ：生成 trace / sysinfo 的 ecall 存根
+entry("trace");
+entry("sysinfo");

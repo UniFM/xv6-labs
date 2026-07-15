@@ -164,6 +164,8 @@ freeproc(struct proc *p)
   p->killed = 0;
   p->xstate = 0;
   p->state = UNUSED;
+  // Update-by-Ye ：回收进程时清零追踪掩码
+  p->mask = 0;
 }
 
 // Create a user page table for a given process,
@@ -302,6 +304,9 @@ fork(void)
   np->cwd = idup(p->cwd);
 
   safestrcpy(np->name, p->name, sizeof(p->name));
+
+  // Update-by-Ye ：子进程继承父进程的 trace 掩码
+  np->mask = p->mask;
 
   pid = np->pid;
 
@@ -653,4 +658,19 @@ procdump(void)
     printf("%d %s %s", p->pid, state, p->name);
     printf("\n");
   }
+}
+
+// Update-by-Ye ：统计状态不是 UNUSED 的进程数，供 sysinfo 使用
+int countprocs(void)
+{
+  struct proc *p;
+  int n = 0;
+
+  for(p = proc; p < &proc[NPROC]; p++){
+    acquire(&p->lock);
+    if(p->state != UNUSED)
+      n++;
+    release(&p->lock);
+  }
+  return n;
 }

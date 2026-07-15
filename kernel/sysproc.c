@@ -6,6 +6,8 @@
 #include "memlayout.h"
 #include "spinlock.h"
 #include "proc.h"
+// Update-by-Ye ：
+#include "sysinfo.h"
 
 uint64
 sys_exit(void)
@@ -94,4 +96,33 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+// Update-by-Ye ：设置当前进程的系统调用追踪掩码
+uint64 sys_trace(void)
+{
+  int mask;
+  if(argint(0, &mask) < 0)
+    return -1;
+  myproc()->mask = mask;
+  return 0;
+}
+
+// Update-by-Ye ：收集空闲内存与进程数，copyout 回用户空间
+uint64 sys_sysinfo(void)
+{
+  uint64 addr;
+  struct sysinfo info;
+  struct proc *p = myproc();
+
+  if(argaddr(0, &addr) < 0)
+    return -1;
+
+  info.freemem = freemem_bytes();
+  info.nproc = countprocs();
+
+  // 把内核里的 struct sysinfo 拷到用户传入的地址
+  if(copyout(p->pagetable, addr, (char *)&info, sizeof(info)) < 0)
+    return -1;
+  return 0;
 }
