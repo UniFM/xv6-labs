@@ -263,8 +263,7 @@ uvmdealloc(pagetable_t pagetable, uint64 oldsz, uint64 newsz)
 
 // Recursively free page-table pages.
 // All leaf mappings must already have been removed.
-void
-freewalk(pagetable_t pagetable)
+void freewalk(pagetable_t pagetable) // 递归释放页表页
 {
   // there are 2^9 = 512 PTEs in a page table.
   for(int i = 0; i < 512; i++){
@@ -283,8 +282,7 @@ freewalk(pagetable_t pagetable)
 
 // Free user memory pages,
 // then free page-table pages.
-void
-uvmfree(pagetable_t pagetable, uint64 sz)
+void uvmfree(pagetable_t pagetable, uint64 sz) // 释放用户页表和物理内存
 {
   if(sz > 0)
     uvmunmap(pagetable, 0, PGROUNDUP(sz)/PGSIZE, 1);
@@ -432,3 +430,48 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
     return -1;
   }
 }
+
+#ifdef LAB_PGTBL
+// Update-by-Ye ：递归打印有效 PTE（缩进反映页表树深度）
+static void vmprint_walk(pagetable_t pagetable, int depth)
+{
+  for(int i = 0; i < 512; i++){
+    pte_t pte = pagetable[i];
+    if(pte & PTE_V){
+      for(int j = 0; j < depth; j++)
+        printf(" ..");
+      printf("%d: pte %p pa %p\n", i, (void*)pte, (void*)PTE2PA(pte));
+      // 仅有 V、无 R/W/X → 指向下一级页表
+      if((pte & (PTE_R | PTE_W | PTE_X)) == 0)
+        vmprint_walk((pagetable_t)PTE2PA(pte), depth + 1);
+    }
+  }
+}
+
+// Update-by-Ye ：打印整棵用户页表
+void vmprint(pagetable_t pagetable)
+{
+  printf("page table %p\n", pagetable);
+  vmprint_walk(pagetable, 1);
+}
+
+// Update-by-Ye ：检查 [va, va+npages) 的 PTE_A，结果写入 bitmask，并清零 PTE_A
+// 给定用户页表和一段虚拟地址区间，查出哪些页自从上次清零以来被访问过，用位图返回，并清掉 PTE_A
+int vmcheckaccess(pagetable_t pagetable, uint64 va, int npages, uint64 *mask)
+{
+  *mask = 0;     // 初始化位图全 0
+  for(int i = 0; i < npages; i++){  // 遍历所有页
+    // 第三个参数 0 表示：不要在中间页表缺失时自动 kalloc；找不到就返回 0。
+    // 这里是查询，不是建映射，所以必须用 0
+    // walk 沿三级页表走下去，返回指向该页叶子 PTE 的指针（可直接改 PTE）
+    pte_t *pte = walk(pagetable, va + (uint64)i * PGSIZE, 0);    
+    if(pte == 0 || (*pte & PTE_V) == 0)  // 未映射的页跳过
+      continue;
+    if(*pte & PTE_A){  // 如果该页被访问过
+      *mask |= (1L << i);  // 把该页的位图位置置 1
+      *pte &= ~PTE_A;  // 清除以便下次还能检测到新访问 (按位取反)
+    }
+  }
+  return 0;
+}
+#endif

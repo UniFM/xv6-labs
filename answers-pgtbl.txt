@@ -1,0 +1,12 @@
+Lab: page tables — 书面题答案
+
+Q1: 还有哪些 xv6 系统调用可以通过这种“共享只读页”加快？请说明如何实现。
+
+uptime 可以用同样方式加速。内核在每次时钟中断时已经会递增全局 ticks；可以在 ticks 变化时，顺便把当前值写入每个进程的 USYSCALL 页（或映射进所有进程的一块全局只读共享页）。用户态再提供 ugetticks()/uptime()，直接读该字段即可，无需 ecall。凡是“只返回内核维护的状态、且无副作用”的系统调用都适合这样做（Linux VDSO 中类似的有 gettimeofday、getcpu 等）。会修改状态或需要权限检查的调用（如 write、kill）则不能安全地用这种方式替代。
+
+Q2: 结合教材图 3-4 解释 vmprint 的输出。
+
+- Page 0（低地址分支下的叶子索引 0）：init 进程经 exec 装入的代码/文本页；权限通常为 PTE_V|R|W|X|U。
+- Page 2（叶子索引 2）：该进程的用户栈页；用户可访问（带 PTE_U）。
+- Page 1（叶子索引 1）：夹在代码与栈之间的保护页（guard page）。PTE 有效但没有 PTE_U，因此用户态不能读/写该映射（访问会触发缺页故障）。
+- 倒数第三个叶子（高地址分支下索引 509）：USYSCALL 页——对用户只读（PTE_R|PTE_U）、与内核共享，存放 struct usyscall（含 pid）。最后两个叶子分别是 TRAPFRAME（510）与 TRAMPOLINE（511）。

@@ -338,11 +338,14 @@ sfence_vma()
 #define PGROUNDUP(sz)  (((sz)+PGSIZE-1) & ~(PGSIZE-1))
 #define PGROUNDDOWN(a) (((a)) & ~(PGSIZE-1))
 
-#define PTE_V (1L << 0) // valid
-#define PTE_R (1L << 1)
-#define PTE_W (1L << 2)
-#define PTE_X (1L << 3)
-#define PTE_U (1L << 4) // 1 -> user can access
+#define PTE_V (1L << 0) // Valid：该项有效。为 0 表示未映射，访问会缺页
+#define PTE_R (1L << 1) // Read：用户可读
+#define PTE_W (1L << 2) // Write：用户可写
+#define PTE_X (1L << 3) // Execute：用户可执行
+#define PTE_U (1L << 4) // User：为 1 时用户态可访问；为 0 仅内核（S 模式）可访问
+// Update-by-Ye ：Access bit，硬件在 TLB miss 解析页表时置位
+// 该页被读/写/取指访问过后，硬件（或软件）可将其置 1。本实验靠它检测“哪些页被访问过”
+#define PTE_A (1L << 6)
 
 // shift a physical address to the right place for a PTE.
 #define PA2PTE(pa) ((((uint64)pa) >> 12) << 10)

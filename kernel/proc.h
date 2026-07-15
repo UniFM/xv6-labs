@@ -82,6 +82,10 @@ struct trapframe {
 
 enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
+#ifdef LAB_PGTBL
+struct usyscall;  // Update-by-Ye ：定义见 memlayout.h
+#endif
+
 // Per-process state
 struct proc {
   struct spinlock lock;
@@ -105,4 +109,8 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+#ifdef LAB_PGTBL
+  // Update-by-Ye ：映射到 USYSCALL 的只读共享页（存 pid）
+  struct usyscall *usyscall;
+#endif
 };
