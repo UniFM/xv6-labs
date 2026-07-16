@@ -36,3 +36,6 @@ entry("getpid");
 entry("sbrk");
 entry("sleep");
 entry("uptime");
+# update-by-Ye: sigalarm 实验 — 生成 ecall 桩代码
+entry("sigalarm");
+entry("sigreturn");

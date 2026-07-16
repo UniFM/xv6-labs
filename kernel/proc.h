@@ -105,4 +105,11 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+
+  // update-by-Ye: sigalarm 实验 — 每进程报警状态
+  int alarm_interval;          // 报警间隔（tick 数），0 表示关闭
+  uint64 alarm_handler;        // 用户态 handler 函数地址
+  int alarm_ticks;             // 距上次报警已过的 tick 数
+  int alarm_handling;          // 1 表示正在执行 handler，防止重入
+  struct trapframe alarm_tf;   // 触发报警时备份的完整用户寄存器现场
 };

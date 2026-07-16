@@ -67,6 +67,20 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+    // update-by-Ye: 时钟中断时检查是否该触发用户态报警 handler
+    if(which_dev == 2 && p->alarm_interval > 0 && !p->alarm_handling){
+      p->alarm_ticks++;
+      if(p->alarm_ticks >= p->alarm_interval){
+        // 备份被中断时的完整用户现场，供 sigreturn 恢复
+        memmove(&p->alarm_tf, p->trapframe, sizeof(struct trapframe));
+        p->alarm_handling = 1;
+        p->alarm_ticks = 0;
+        // usertrap 末尾会调 usertrapret() → userret → sret 回用户态。
+        // sret 跳到哪，由 trapframe->epc 决定
+        // 修改 epc，返回用户态时跳转到 handler 而非原中断点
+        p->trapframe->epc = p->alarm_handler;
+      }
+    }
   } else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());

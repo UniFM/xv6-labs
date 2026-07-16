@@ -1,0 +1,55 @@
+Lab: traps — RISC-V assembly 书面题答案
+
+Q1: Which registers contain arguments to functions? For example, which register holds 13 in main's call to printf?
+Q1. 哪些寄存器保存了函数的参数？例如，在 main 函数调用 printf 时，哪个寄存器保存了参数 13？
+
+RISC-V 使用 a0–a7 传递函数参数（第 1 个在 a0，第 2 个在 a1，依此类推）。
+在 main 调用 printf 时（见 call.asm）：
+  li a2, 13    → 第 3 个参数 13 在 a2
+  li a1, 12    → 第 2 个参数 f(8)+1=12 在 a1
+  a0           → 格式字符串 "%d %d\n" 的地址
+
+Q2: Where is the call to function f in the assembly code for main? Where is the call to g?
+Q2. 在 main 的汇编代码中，对函数 f 的调用在哪里？对函数 g 的调用又在哪里？
+（提示：编译器可能会对函数进行内联 inline 优化）
+
+main 的汇编里没有对 f 的 jal/jalr 调用；编译器把 f(8) 内联了，直接 li a1, 12（8+3=11，再加 1 为 12）。
+f 的汇编里也没有对 g 的调用；g 同样被内联，f 里只有 addiw a0,a0,3，与 g 的实现相同。
+
+Q3: At what address is the function printf located?
+Q3. 函数 printf 位于什么内存地址？
+
+0x616（main 中 jalr 1510(ra) 的目标注释为 # 616 <printf>）。
+
+Q4: What value is in the register ra just after the jalr to printf in main?
+Q4. 在 main 中执行完跳转到 printf 的 jalr 指令后，寄存器 ra 中的值是多少？
+
+0x38。jalr 会把返回地址（下一条指令地址）写入 ra；jalr 位于 0x34，故 ra = 0x34 + 4 = 0x38。
+
+Q5: Run the following code:
+    unsigned int i = 0x00646c72;
+    printf("H%x Wo%s", 57616, &i);
+What is the output?
+Q5. 运行以下代码：
+unsigned int i = 0x00646c72;
+printf("H%x Wo%s", 57616, &i);
+它的输出是什么？
+（提示：你可以查阅 ASCII 码表。该输出取决于 RISC-V 采用的是小端序（Little-endian）。如果 RISC-V 改为大端序（Big-endian），要想获得相同的输出，你应该将 i 设置为什么值？你需要把 57616 修改为其他值吗？）
+
+He110 World
+
+说明：57616 = 0xE110，%x 输出 e110；i 在小端机器上内存字节序为 72 6c 64 00，即 "rld\0"，%s 读出 "rld"。拼接格式串 "H%x Wo%s" 得 He110 World。
+
+Q6: If the RISC-V were instead big-endian, what would you set i to in order to yield the same output? Would you need to change 57616 to a different value?
+Q6. 如果 RISC-V 改为大端序（Big-endian），要想获得相同的输出，你应该将 i 设置为什么值？你需要把 57616 修改为其他值吗？
+
+i 应设为 0x726c6400。大端下 int 的 MSB 在低地址，要使 &i 处字节为 72('r') 6c('l') 64('d') 00('\0')，整型值应为 0x726c6400。
+57616 不需要改：%x 打印的是整数本身的数值，与 i 在内存中的字节序无关，仍输出 e110。
+
+Q7: In the following code, what is going to be printed after 'y='? Why does this happen?
+    printf("x=%d y=%d", 3);
+Q7. 在下面的代码中，y= 后面会打印出什么内容？为什么会发生这种情况？（注意：答案不需要是一个具体的数值，而是要解释其背后的工作机制。）
+printf("x=%d y=%d", 3);
+
+y= 后面打印的值不是固定数，而是未定义/随机的值。
+原因：格式串有两个 %d，但只传了一个参数 3（在 a1）；第二个 %d 会读取 a2 中的内容，而调用者并未给 a2 赋值，a2 里是寄存器里残留的任意值。
