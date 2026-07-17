@@ -33,6 +33,8 @@ trapinithart(void)
 // handle an interrupt, exception, or system call from user space.
 // called from trampoline.S
 //
+// update-by-Ye: 识别缺页异常（Page Fault）→ if 写保护 && 被标记为 COW 页
+// → kalloc() 分配一个新物理页 && 拷贝老页面 && 对应的页表项（PTE）中安装新页 && PTE_W 置 1
 void
 usertrap(void)
 {
@@ -67,6 +69,11 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+  // update-by-Ye: 写缺页异常（scause==15）且目标页为 COW 页时，执行写时复制
+  } else if(r_scause() == 15){
+    uint64 va = r_stval();
+    if(cowfault(p->pagetable, va) != 0)
+      p->killed = 1;
   } else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());

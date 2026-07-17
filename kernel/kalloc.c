@@ -23,10 +23,24 @@ struct {
   struct run *freelist;
 } kmem;
 
+// update-by-Ye: 物理页引用计数，索引 = 物理地址 / PGSIZE
+struct {
+  struct spinlock lock;
+  int count[PHYSTOP / PGSIZE];
+} refcnt;
+
+static int
+refindex(uint64 pa)
+{
+  return pa / PGSIZE;
+}
+
 void
 kinit()
 {
   initlock(&kmem.lock, "kmem");
+  // update-by-Ye: 初始化引用计数数组
+  initlock(&refcnt.lock, "refcnt");
   freerange(end, (void*)PHYSTOP);
 }
 
@@ -37,6 +51,17 @@ freerange(void *pa_start, void *pa_end)
   p = (char*)PGROUNDUP((uint64)pa_start);
   for(; p + PGSIZE <= (char*)pa_end; p += PGSIZE)
     kfree(p);
+}
+
+// update-by-Ye: fork 共享物理页时增加引用计数
+void
+krefpage(void *pa)
+{
+  int idx = refindex((uint64)pa);
+
+  acquire(&refcnt.lock);
+  refcnt.count[idx]++;
+  release(&refcnt.lock);
 }
 
 // Free the page of physical memory pointed at by v,
@@ -50,6 +75,16 @@ kfree(void *pa)
 
   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
     panic("kfree");
+
+  // update-by-Ye: 引用计数大于 0 时仅递减，最后一个引用才真正释放
+  acquire(&refcnt.lock);
+  if(refcnt.count[refindex((uint64)pa)] > 0)
+    refcnt.count[refindex((uint64)pa)]--;
+  if(refcnt.count[refindex((uint64)pa)] > 0){
+    release(&refcnt.lock);
+    return;
+  }
+  release(&refcnt.lock);
 
   // Fill with junk to catch dangling refs.
   memset(pa, 1, PGSIZE);
@@ -76,7 +111,12 @@ kalloc(void)
     kmem.freelist = r->next;
   release(&kmem.lock);
 
-  if(r)
+  if(r){
     memset((char*)r, 5, PGSIZE); // fill with junk
+    // update-by-Ye: 新分配页初始引用计数为 1
+    acquire(&refcnt.lock);
+    refcnt.count[refindex((uint64)r)] = 1;
+    release(&refcnt.lock);
+  }
   return (void*)r;
 }

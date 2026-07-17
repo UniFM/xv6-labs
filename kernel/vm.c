@@ -3,8 +3,9 @@
 #include "memlayout.h"
 #include "elf.h"
 #include "riscv.h"
+#include "spinlock.h"
+#include "proc.h"
 #include "defs.h"
-#include "fs.h"
 
 /*
  * the kernel's page table.
@@ -293,8 +294,7 @@ uvmfree(pagetable_t pagetable, uint64 sz)
 
 // Given a parent process's page table, copy
 // its memory into a child's page table.
-// Copies both the page table and the
-// physical memory.
+// update-by-Ye: COW fork — 子进程共享父进程物理页，可写页清除 PTE_W 并标记 PTE_COW
 // returns 0 on success, -1 on failure.
 // frees any allocated pages on failure.
 int
@@ -303,7 +303,6 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   pte_t *pte;
   uint64 pa, i;
   uint flags;
-  char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
@@ -312,19 +311,58 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
       panic("uvmcopy: page not present");
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
-    if((mem = kalloc()) == 0)
-      goto err;
-    memmove(mem, (char*)pa, PGSIZE);
-    if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
-      kfree(mem);
-      goto err;
+    // update-by-Ye: 原本可写的用户页改为 COW 共享，清除 PTE_W
+    if(flags & PTE_W){
+      flags = (flags & ~PTE_W) | PTE_COW;
+      *pte = PA2PTE(pa) | flags;
     }
+    if(mappages(new, i, PGSIZE, pa, flags) != 0)
+      goto err;
+    // update-by-Ye: 子进程新增映射，共享物理页引用计数 +1
+    krefpage((void*)pa);
   }
   return 0;
 
  err:
   uvmunmap(new, 0, i / PGSIZE, 1);
   return -1;
+}
+
+// update-by-Ye: cowfault — 处理 COW 写缺页：分配新页、拷贝内容、恢复 PTE_W
+// 成功返回 0；内存不足或非法访问返回 -1（调用方应 kill 进程）。
+int
+cowfault(pagetable_t pagetable, uint64 va)
+{
+  char *mem;
+  uint64 pa;
+  uint flags;
+  pte_t *pte;
+  struct proc *p = myproc();
+
+  if(va >= p->sz)
+    return -1;
+
+  // 返回 非 0：pte 指向该虚拟页对应的页表项
+  if((pte = walk(pagetable, va, 0)) == 0)
+    return -1;
+  if((*pte & PTE_V) == 0)
+    return -1;
+  if((*pte & PTE_COW) == 0)
+    return -1;
+
+  pa = PTE2PA(*pte);
+  // 分配一个新物理页
+  mem = kalloc();
+  if(mem == 0)
+    return -1;
+  memmove(mem, (char*)pa, PGSIZE);
+  // update-by-Ye: 释放本进程对旧共享页的引用（引用计数减 1，可能不真正 free）
+  kfree((void*)pa);
+  // 去掉 COW 标志位，并设置 PTE_W 标志位
+  flags = (PTE_FLAGS(*pte) & ~PTE_COW) | PTE_W;
+  // 把新物理页写进页表
+  *pte = PA2PTE((uint64)mem) | flags;
+  return 0;
 }
 
 // mark a PTE invalid for user access.
@@ -343,13 +381,26 @@ uvmclear(pagetable_t pagetable, uint64 va)
 // Copy from kernel to user.
 // Copy len bytes from src to virtual address dstva in a given page table.
 // Return 0 on success, -1 on error.
+// update-by-Ye: 若目标页为 COW 共享页，先 cowfault 拆页再写入
 int
 copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 {
   uint64 n, va0, pa0;
+  pte_t *pte;
 
   while(len > 0){
     va0 = PGROUNDDOWN(dstva);
+    // update-by-Ye: 非法用户地址不能调用 walk（否则 va>=MAXVA 会 panic）
+    if(va0 >= MAXVA)
+      return -1;
+    // update-by-Ye: 仅当目标页为 COW 共享页时才拆页
+    pte = walk(pagetable, va0, 0);
+    if(pte == 0 || (*pte & PTE_V) == 0)
+      return -1;
+    if(*pte & PTE_COW){
+      if(cowfault(pagetable, va0) < 0)
+        return -1;
+    }
     pa0 = walkaddr(pagetable, va0);
     if(pa0 == 0)
       return -1;
