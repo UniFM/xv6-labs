@@ -22,15 +22,30 @@ barrier_init(void)
   bstate.nthread = 0;
 }
 
+// update-by-Ye: barrier — 线程屏障：所有 nthread 个线程到齐后才一起进入下一轮
 static void 
 barrier()
 {
-  // YOUR CODE HERE
-  //
-  // Block until all threads have called barrier() and
-  // then increment bstate.round.
-  //
-  
+  pthread_mutex_lock(&bstate.barrier_mutex);
+
+  // 记录到达当前轮次的线程数
+  bstate.nthread++;
+  if(bstate.nthread == nthread) {
+    // 最后一个到达的线程：清零计数、进入下一轮、唤醒所有等待者
+    bstate.nthread = 0;
+    bstate.round++;
+    // 唤醒所有在条件变量 bstate.barrier_cond 上休眠的线程
+    pthread_cond_broadcast(&bstate.barrier_cond);
+  } else {
+    // 未到齐则等待；用局部 round 避免快线程进入下一轮时与上一轮混淆
+    int r = bstate.round;
+    while(r == bstate.round)
+      // 在条件变量 bstate.barrier_cond 上休眠，
+      // 并释放互斥锁 bstate.barrier_mutex；被唤醒时重新获取该锁
+      pthread_cond_wait(&bstate.barrier_cond, &bstate.barrier_mutex);
+  }
+
+  pthread_mutex_unlock(&bstate.barrier_mutex);
 }
 
 static void *

@@ -1,0 +1,33 @@
+问题：为什么 2 个线程时会导致键丢失，而 1 个线程时不会？
+请给出一个会导致键丢失的 2 线程交错执行序列。
+
+回答：
+
+假设线程 A 和线程 B 同时调用 put()，且它们的 key 映射到同一个哈希桶 i
+（即 key_A % NBUCKET == key_B % NBUCKET == i）。
+
+初始状态：table[i] = X（链表头指针，或 NULL）。
+
+交错执行序列：
+
+  线程 A                            线程 B
+  ------                            ------
+  读 table[i]，得到 X
+                                    读 table[i]，也得到 X
+  未找到 key，准备 insert
+                                    未找到 key，准备 insert
+  insert(..., &table[i], X)
+    执行 table[i] = new_A
+                                    insert(..., &table[i], X)
+                                      执行 table[i] = new_B
+                                      （new_B->next = X，覆盖了 new_A）
+
+结果：线程 A 插入的节点 new_A 不再挂在 table[i] 可达的链表中，
+其中保存的 key 在后续 get() 遍历链表时就会“丢失”（missing）。
+
+单线程情况下，每次 put() 都会完整执行完毕才进入下一次 put()，
+不会出现两个线程基于同一个过时的 table[i] 值去 insert 的情况，因此不会丢键。
+
+// update-by-Ye:
+// 根本原因是对 table[i] 及链表的“读-改-写”不是原子操作；
+// 加锁（全局锁或分桶锁）可保证同一 bucket 上的 put/get 互斥，从而消除竞态。

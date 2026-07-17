@@ -17,6 +17,8 @@ struct entry *table[NBUCKET];
 int keys[NKEYS];
 int nthread = 1;
 
+// update-by-Ye: 每个哈希桶一把锁，不同 bucket 的 put/get 可并行（ph_fast）
+pthread_mutex_t locks[NBUCKET];
 
 double
 now()
@@ -36,10 +38,13 @@ insert(int key, int value, struct entry **p, struct entry *n)
   *p = e;
 }
 
+// update-by-Ye: put — 对 key 所在 bucket 加锁，避免多线程并发修改同一链表
 static 
 void put(int key, int value)
 {
   int i = key % NBUCKET;
+
+  pthread_mutex_lock(&locks[i]);
 
   // is the key already present?
   struct entry *e = 0;
@@ -55,19 +60,23 @@ void put(int key, int value)
     insert(key, value, &table[i], table[i]);
   }
 
+  pthread_mutex_unlock(&locks[i]);
 }
 
+// update-by-Ye: get — 对 key 所在 bucket 加锁，避免读链表时被 put 修改
 static struct entry*
 get(int key)
 {
   int i = key % NBUCKET;
 
+  pthread_mutex_lock(&locks[i]);
 
   struct entry *e = 0;
   for (e = table[i]; e != 0; e = e->next) {
     if (e->key == key) break;
   }
 
+  pthread_mutex_unlock(&locks[i]);
   return e;
 }
 
@@ -114,6 +123,9 @@ main(int argc, char *argv[])
   tha = malloc(sizeof(pthread_t) * nthread);
   srandom(0);
   assert(NKEYS % nthread == 0);
+  // update-by-Ye: 初始化每个 bucket 的互斥锁
+  for (int i = 0; i < NBUCKET; i++)
+    pthread_mutex_init(&locks[i], NULL);
   for (int i = 0; i < NKEYS; i++) {
     keys[i] = random();
   }

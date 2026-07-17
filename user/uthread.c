@@ -10,10 +10,28 @@
 #define STACK_SIZE  8192
 #define MAX_THREAD  4
 
+// update-by-Ye: 保存 callee-save 寄存器，供 thread_switch 切换上下文
+struct context {
+  uint64 ra;
+  uint64 sp;
+  uint64 s0;
+  uint64 s1;
+  uint64 s2;
+  uint64 s3;
+  uint64 s4;
+  uint64 s5;
+  uint64 s6;
+  uint64 s7;
+  uint64 s8;
+  uint64 s9;
+  uint64 s10;
+  uint64 s11;
+};
 
 struct thread {
   char       stack[STACK_SIZE]; /* the thread's stack */
   int        state;             /* FREE, RUNNING, RUNNABLE */
+  struct context context;     /* update-by-Ye: 线程切换时保存/恢复的寄存器 */
 };
 struct thread all_thread[MAX_THREAD];
 struct thread *current_thread;
@@ -31,6 +49,7 @@ thread_init(void)
   current_thread->state = RUNNING;
 }
 
+// update-by-Ye: thread_schedule — 选择下一个 RUNNABLE 线程并调用 thread_switch 切换
 void 
 thread_schedule(void)
 {
@@ -58,14 +77,13 @@ thread_schedule(void)
     next_thread->state = RUNNING;
     t = current_thread;
     current_thread = next_thread;
-    /* YOUR CODE HERE
-     * Invoke thread_switch to switch from t to next_thread:
-     * thread_switch(??, ??);
-     */
+    // update-by-Ye: 保存 t 的上下文，恢复 next_thread 的上下文
+    thread_switch((uint64)&t->context, (uint64)&next_thread->context);
   } else
     next_thread = 0;
 }
 
+// update-by-Ye: thread_create — 初始化新线程栈与 context，首次切换时从 func 开始执行
 void 
 thread_create(void (*func)())
 {
@@ -75,7 +93,9 @@ thread_create(void (*func)())
     if (t->state == FREE) break;
   }
   t->state = RUNNABLE;
-  // YOUR CODE HERE
+  // update-by-Ye: ra 设为入口函数，sp 指向栈顶；thread_switch 的 ret 会跳到 func
+  t->context.ra = (uint64)func;
+  t->context.sp = (uint64)t->stack + STACK_SIZE;
 }
 
 void 
