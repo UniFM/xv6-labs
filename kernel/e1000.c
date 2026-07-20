@@ -92,29 +92,74 @@ e1000_init(uint32 *xregs)
   regs[E1000_IMS] = (1 << 7); // RXDW -- Receiver Descriptor Write Back
 }
 
+// update-by-Ye: e1000_transmit — 将 mbuf 填入 TX 环，通知网卡 DMA 发送
 int
 e1000_transmit(struct mbuf *m)
 {
-  //
-  // Your code here.
-  //
-  // the mbuf contains an ethernet frame; program it into
-  // the TX descriptor ring so that the e1000 sends it. Stash
-  // a pointer so that it can be freed after sending.
-  //
-  
+  acquire(&e1000_lock);
+
+  // update-by-Ye: TDT 指向硬件下一个期望写入的 TX 描述符下标
+  uint32 index = regs[E1000_TDT];
+  struct tx_desc *desc = &tx_ring[index];
+
+  // update-by-Ye: DD 未置位表示该槽位上次发送尚未完成，环已满
+  if((desc->status & E1000_TXD_STAT_DD) == 0){
+    release(&e1000_lock);
+    return -1;
+  }
+
+  // update-by-Ye: 释放该槽位上已发送完毕的旧 mbuf
+  if(tx_mbufs[index])
+    mbuffree(tx_mbufs[index]);
+
+  tx_mbufs[index] = m;
+  desc->addr = (uint64)m->head;
+  desc->length = m->len;
+  desc->cmd = E1000_TXD_CMD_EOP | E1000_TXD_CMD_RS;
+  desc->status = 0;
+
+  // update-by-Ye: 推进 TDT，通知 E1000 有新包可发
+  regs[E1000_TDT] = (index + 1) % TX_RING_SIZE;
+
+  release(&e1000_lock);
   return 0;
 }
 
+// update-by-Ye: e1000_recv — 扫描 RX 环，将到达的包交给 net_rx，并补充新 mbuf
 static void
 e1000_recv(void)
 {
-  //
-  // Your code here.
-  //
-  // Check for packets that have arrived from the e1000
-  // Create and deliver an mbuf for each packet (using net_rx()).
-  //
+  acquire(&e1000_lock);
+
+  while(1){
+    // update-by-Ye: RDT 是硬件最后写回的位置，下一个是 (RDT+1) % size
+    uint32 index = (regs[E1000_RDT] + 1) % RX_RING_SIZE;
+    struct rx_desc *desc = &rx_ring[index];
+
+    // update-by-Ye: DD 未置位表示尚无新包到达
+    if((desc->status & E1000_RXD_STAT_DD) == 0)
+      break;
+
+    struct mbuf *m = rx_mbufs[index];
+    m->len = desc->length;
+
+    // update-by-Ye: 分配新 mbuf 供 E1000 下次 DMA 写入
+    rx_mbufs[index] = mbufalloc(0);
+    if(!rx_mbufs[index])
+      panic("e1000_recv");
+    desc->addr = (uint64)rx_mbufs[index]->head;
+    desc->status = 0;
+
+    // update-by-Ye: 告诉硬件该描述符已重新可用
+    regs[E1000_RDT] = index;
+
+    // update-by-Ye: net_rx 可能触发发送（如 ARP 回复），不能持锁调用
+    release(&e1000_lock);
+    net_rx(m);
+    acquire(&e1000_lock);
+  }
+
+  release(&e1000_lock);
 }
 
 void
