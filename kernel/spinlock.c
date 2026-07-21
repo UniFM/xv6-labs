@@ -140,7 +140,7 @@ push_off(void)
   int old = intr_get();
 
   intr_off();
-  if(mycpu()->noff == 0)
+  if(mycpu()->noff == 0)  // noff: push_off 调用层数
     mycpu()->intena = old;
   mycpu()->noff += 1;
 }
