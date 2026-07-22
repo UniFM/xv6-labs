@@ -165,6 +165,60 @@ bad:
   return -1;
 }
 
+// update-by-Ye: 在 path 创建符号链接，target 存入 inode 数据块（允许悬空链接）
+uint64
+sys_symlink(void)
+{
+  char target[MAXPATH], path[MAXPATH], name[DIRSIZ];
+  struct inode *dp, *ip;
+  int len;
+
+  if(argstr(0, target, MAXPATH) < 0 || argstr(1, path, MAXPATH) < 0)
+    return -1;
+
+  len = strlen(target);
+  if(len + 1 > MAXPATH)
+    return -1;
+
+  // 开启文件系统事务
+  begin_op();
+  // nameiparent(path, name)：解析 path 的父目录；最后一段写入 name
+  if((dp = nameiparent(path, name)) == 0){
+    end_op();
+    return -1;
+  }
+  // 锁定父目录 dp
+  ilock(dp);
+  // 检查 name 是否已经存在
+  if(dirlookup(dp, name, 0) != 0){
+    // 如果 name 已经存在，则释放父目录 dp 和 inode ip
+    iunlockput(dp);
+    end_op();
+    return -1;
+  }
+  // 分配新的 inode ip
+  if((ip = ialloc(dp->dev, T_SYMLINK)) == 0)
+    panic("symlink: ialloc");
+  ilock(ip);
+  ip->nlink = 1;
+  // 更新 inode ip
+  iupdate(ip);
+  if(writei(ip, 0, (uint64)target, 0, len + 1) != len + 1){
+    iunlockput(ip);
+    iunlockput(dp);
+    end_op();
+    return -1;
+  }
+  ip->size = len + 1;
+  iupdate(ip);
+  if(dirlink(dp, name, ip->inum) < 0)
+    panic("symlink: dirlink");
+  iunlockput(dp);
+  iunlockput(ip);
+  end_op();
+  return 0;
+}
+
 // Is the directory dp empty except for "." and ".." ?
 static int
 isdirempty(struct inode *dp)
@@ -283,6 +337,36 @@ create(char *path, short type, short major, short minor)
   return ip;
 }
 
+// update-by-Ye: 递归跟随符号链接，depth 防止环路
+static struct inode*
+followsymlink(struct inode *ip, int depth)
+{
+  char target[MAXPATH];
+  struct inode *next;
+
+  // 防止环路
+  if(depth > 10){
+    iunlockput(ip);
+    return 0;
+  }
+  if(ip->type != T_SYMLINK)
+    return ip;
+
+  // readi：从 symlink 数据块读出 ip->size 字节到 target
+  if(readi(ip, 0, (uint64)target, 0, ip->size) != ip->size){
+    iunlockput(ip);
+    return 0;
+  }
+  if(ip->size >= MAXPATH)
+    target[MAXPATH-1] = 0;
+  iunlockput(ip);
+
+  if((next = namei(target)) == 0)
+    return 0;
+  ilock(next);
+  return followsymlink(next, depth + 1);
+}
+
 uint64
 sys_open(void)
 {
@@ -309,6 +393,14 @@ sys_open(void)
       return -1;
     }
     ilock(ip);
+    // 最后一级是符号链接 && 没有 O_NOFOLLOW 标志，则递归跟随符号链接
+    if(ip->type == T_SYMLINK && !(omode & O_NOFOLLOW)){
+      ip = followsymlink(ip, 0);
+      if(ip == 0){
+        end_op();
+        return -1;
+      }
+    }
     if(ip->type == T_DIR && omode != O_RDONLY){
       iunlockput(ip);
       end_op();
