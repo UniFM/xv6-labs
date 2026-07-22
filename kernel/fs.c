@@ -373,7 +373,7 @@ iunlockput(struct inode *ip)
 // listed in block ip->addrs[NDIRECT]. Doubly-indirect blocks
 // are listed in block ip->addrs[NDIRECT+1].
 
-// 将 inode 的逻辑块号 bn 映射为磁盘物理块号。
+// 将 inode 的逻辑块号 bn 映射为磁盘物理块号；若还没有，就 balloc 分配
 // bn：文件内第 bn 块（从 0 起）；返回值：磁盘块号，供 bread 使用。
 // 若对应块尚未分配，则按需 balloc（含间接块/二级间接块）。
 // 调用者须持有 ip->lock。
@@ -396,9 +396,9 @@ bmap(struct inode *ip, uint bn)
   if(bn < NINDIRECT){
     if((addr = ip->addrs[NDIRECT]) == 0)
       ip->addrs[NDIRECT] = addr = balloc(ip->dev);
-    bp = bread(ip->dev, addr);
-    a = (uint*)bp->data;
-    if((addr = a[bn]) == 0){
+    bp = bread(ip->dev, addr);     // 把索引块读进块缓存，得到 bp
+    a = (uint*)bp->data;    // 把索引块的内容转换为 uint* 指针
+    if((addr = a[bn]) == 0){     // a[bn]：索引块中第 bn 个条目 → 某个数据块的磁盘号
       a[bn] = addr = balloc(ip->dev);
       log_write(bp);
     }
