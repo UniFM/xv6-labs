@@ -23,6 +23,9 @@ int getpid(void);
 char* sbrk(int);
 int sleep(int);
 int uptime(void);
+// update-by-Ye: mmap 实验用户态系统调用声明（由 usys.pl 生成汇编桩）
+void* mmap(void*, int, int, int, int, int);  // 映射文件；失败返回 (void*)-1
+int munmap(void*, int);                       // 取消映射；成功返回 0
 
 // ulib.c
 int stat(const char*, struct stat*);

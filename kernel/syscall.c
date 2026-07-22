@@ -103,6 +103,9 @@ extern uint64 sys_sleep(void);
 extern uint64 sys_unlink(void);
 extern uint64 sys_wait(void);
 extern uint64 sys_write(void);
+// update-by-Ye: mmap 实验 —— 文件内存映射与取消映射
+extern uint64 sys_mmap(void);
+extern uint64 sys_munmap(void);
 extern uint64 sys_uptime(void);
 
 static uint64 (*syscalls[])(void) = {
@@ -127,6 +130,8 @@ static uint64 (*syscalls[])(void) = {
 [SYS_link]    sys_link,
 [SYS_mkdir]   sys_mkdir,
 [SYS_close]   sys_close,
+[SYS_mmap]    sys_mmap,    // update-by-Ye: mmap(2)
+[SYS_munmap]  sys_munmap,  // update-by-Ye: munmap(2)
 };
 
 void

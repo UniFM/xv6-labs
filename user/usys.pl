@@ -36,3 +36,5 @@ entry("getpid");
 entry("sbrk");
 entry("sleep");
 entry("uptime");
+entry("mmap");    # update-by-Ye: a7=SYS_mmap, ecall
+entry("munmap");  # update-by-Ye: a7=SYS_munmap, ecall

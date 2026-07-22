@@ -484,3 +484,153 @@ sys_pipe(void)
   }
   return 0;
 }
+
+// =============================================================================
+// update-by-Ye: mmap 系统调用 —— 将已打开的文件映射到进程虚拟地址空间
+//
+// 用户态原型：void *mmap(void *addr, size_t length, int prot, int flags,
+//                        int fd, off_t offset);
+//
+// 本实验约定：
+//   - addr 必须为 0（内核选择映射地址）；失败返回 (void*)-1 即 uint64 的 -1
+//   - offset 必须为 0（从文件头映射）
+//   - 采用懒分配：此处不 kalloc、不 readi，只登记 VMA
+//
+// 参数（来自用户寄存器 a0-a5）：
+//   addr   — 期望映射地址（本实验忽略，须为 0）
+//   len    — 映射字节数（内部 PGROUNDUP 到页边界）
+//   prot   — PROT_READ / PROT_WRITE / PROT_EXEC 组合
+//   flags  — MAP_SHARED 或 MAP_PRIVATE
+//   fd     — 已打开文件的描述符
+//   offset — 文件内偏移（本实验须为 0）
+//
+// 返回值：成功返回映射起始虚拟地址；失败返回 -1
+// =============================================================================
+uint64
+sys_mmap(void)
+{
+  uint64 addr, len;
+  int prot, flags, fd, offset;
+  struct proc *p = myproc();
+  struct file *f;
+  struct vma *v = 0;
+
+  // 从 trapframe 读取系统调用参数
+  if(argaddr(0, &addr) < 0 || argaddr(1, &len) < 0 ||
+     argint(2, &prot) < 0 || argint(3, &flags) < 0 ||
+     argint(4, &fd) < 0 || argint(5, &offset) < 0)
+    return -1;
+
+  // 本实验不支持的参数组合
+  if(addr != 0 || len == 0 || offset != 0)
+    return -1;
+  if(flags != MAP_SHARED && flags != MAP_PRIVATE)
+    return -1;
+  if((prot & ~(PROT_READ | PROT_WRITE | PROT_EXEC)) != 0)
+    return -1;
+  if((prot & PROT_READ) == 0)   // 至少要有读权限
+    return -1;
+
+  // 校验 fd 对应普通文件（非 pipe/device）
+  if(fd < 0 || fd >= NOFILE || (f = p->ofile[fd]) == 0)
+    return -1;
+  if(f->type != FD_INODE)
+    return -1;
+  // MAP_SHARED 写映射要求文件可写；MAP_PRIVATE 写只改内存，只读 fd 也可
+  if((flags & MAP_SHARED) && (prot & PROT_WRITE) && !f->writable)
+    return -1;
+
+  len = PGROUNDUP(len);
+
+  // 在固定大小 VMA 数组中找空闲槽位
+  for(int i = 0; i < NVMA; i++){
+    if(!p->vmas[i].valid){
+      v = &p->vmas[i];
+      break;
+    }
+  }
+  if(v == 0)
+    return -1;   // 超过 NVMA 个并发映射
+
+  // 在 [p->sz, TRAPFRAME) 间分配不重叠的虚拟地址
+  addr = vma_alloc_addr(p, len);
+  if(addr == 0)
+    return -1;   // 虚拟地址空间不足
+
+  // 填写 VMA；filedup 使 close(fd) 后映射仍可 fault 读文件
+  v->valid = 1;
+  v->addr = addr;
+  v->len = len;
+  v->prot = prot;
+  v->flags = flags;
+  v->f = filedup(f);
+  v->offset = 0;
+
+  return addr;
+}
+
+// =============================================================================
+// update-by-Ye: munmap 系统调用 —— 取消指定虚拟地址范围的 mmap 映射
+//
+// 用户态原型：int munmap(void *addr, size_t length);
+//
+// 处理流程：
+//   1. 找到完全包含 [addr, addr+len) 的 VMA
+//   2. vma_writeback — MAP_SHARED 已映射页写回文件
+//   3. uvmunmap_lazy — 取消页表项并 kfree 物理页（跳过未 fault 的页）
+//   4. 更新 VMA：整段释放 / 头部截断 / 尾部截断
+//
+// 本实验保证 partial unmap 只从头部、尾部或整段取消，不会从中间挖洞。
+//
+// 返回值：成功 0，失败 -1（地址不在任何 VMA 内等）
+// =============================================================================
+uint64
+sys_munmap(void)
+{
+  uint64 addr, len;
+  struct proc *p = myproc();
+  struct vma *v = 0;
+
+  if(argaddr(0, &addr) < 0 || argaddr(1, &len) < 0)
+    return -1;
+  if(len == 0)
+    return -1;
+
+  addr = PGROUNDDOWN(addr);
+  len = PGROUNDUP(len);
+
+  // 查找"完全包含"待取消范围的 VMA
+  for(int i = 0; i < NVMA; i++){
+    if(p->vmas[i].valid &&
+       addr >= p->vmas[i].addr &&
+       addr + len <= p->vmas[i].addr + p->vmas[i].len){
+      v = &p->vmas[i];
+      break;
+    }
+  }
+  if(v == 0)
+    return -1;   // 非法地址或未映射区域
+
+  vma_writeback(p, v, addr, len);
+  uvmunmap_lazy(p->pagetable, addr, len/PGSIZE, 1);
+
+  if(addr == v->addr){
+    // 从映射区头部取消
+    if(len == v->len){
+      // 整段释放：关闭 file 引用，槽位标记空闲
+      v->valid = 0;
+      fileclose(v->f);
+      v->f = 0;
+    } else {
+      // 头部 partial unmap：收缩 VMA，offset 前移以保持文件偏移正确
+      v->addr += len;
+      v->offset += len;
+      v->len -= len;
+    }
+  } else {
+    // 从映射区尾部取消（addr + len == v->addr + v->len）
+    v->len -= len;
+  }
+
+  return 0;
+}

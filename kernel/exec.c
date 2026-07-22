@@ -9,6 +9,8 @@
 
 static int loadseg(pde_t *pgdir, uint64 addr, struct inode *ip, uint offset, uint sz);
 
+// Load a program for execution.
+// update-by-Ye: 提交新映像前 vmafree_all，避免旧 mmap 映射泄漏。
 int
 exec(char *path, char **argv)
 {
@@ -110,6 +112,14 @@ exec(char *path, char **argv)
     
   // Commit to the user image.
   oldpagetable = p->pagetable;
+  // update-by-Ye: exec 替换页表前，释放旧地址空间中的全部 mmap 映射
+  //
+  // exec 会创建全新 pagetable 并 proc_freepagetable(old, oldsz)。
+  // oldsz 仅覆盖 [0,旧p->sz)，不包含 mmap 区；若不先 vmafree_all：
+  //   - MAP_SHARED 脏页不会写回文件
+  //   - mmap 物理页泄漏（旧页表销毁后无法 kfree）
+  //   - struct file 引用计数泄漏
+  vmafree_all(p);
   p->pagetable = pagetable;
   p->sz = sz;
   p->trapframe->epc = elf.entry;  // initial program counter = main

@@ -67,6 +67,22 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+  } else if(r_scause() == 13 || r_scause() == 15 || r_scause() == 12){
+    // update-by-Ye: mmap 懒分配 —— 用户态缺页异常处理
+    //
+    // RISC-V scause 含义：
+    //   12 — 取指缺页（需要 PROT_EXEC）
+    //   13 — 读缺页（load，需要 PROT_READ）
+    //   15 — 写缺页（store/AMO，需要 PROT_WRITE）
+    //
+    // stval（r_stval）保存触发 fault 的虚拟地址。
+    // vmfault 查找 VMA → 检查权限 → kalloc + readi + mappages。
+    // 若 va 不在任何 VMA 内或权限不足，vmfault 返回 -1，杀死进程。
+    uint64 va = r_stval();
+    if(vmfault(p->pagetable, va, r_scause()) != 0){
+      printf("usertrap(): mmap page fault failed pid=%d va=%p\n", p->pid, va);
+      p->killed = 1;
+    }
   } else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());

@@ -101,6 +101,8 @@ allocpid() {
 // If found, initialize state required to run in the kernel,
 // and return with p->lock held.
 // If there are no free procs, or a memory allocation fails, return 0.
+//
+// update-by-Ye: 新建进程时将 vmas[] 全部置为空闲。
 static struct proc*
 allocproc(void)
 {
@@ -140,6 +142,15 @@ found:
   memset(&p->context, 0, sizeof(p->context));
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
+
+  // update-by-Ye: 初始化 VMA 表，确保新进程无残留 mmap 状态
+  //
+  // allocproc 在 fork/exec 创建子进程时都会被调用。
+  // 必须将所有槽位标记为空闲，否则可能误用未初始化数据。
+  for(int i = 0; i < NVMA; i++){
+    p->vmas[i].valid = 0;
+    p->vmas[i].f = 0;
+  }
 
   return p;
 }
@@ -269,6 +280,8 @@ growproc(int n)
 
 // Create a new process, copying the parent.
 // Sets up child kernel stack to return as if from fork() system call.
+//
+// update-by-Ye: 除复制页表 [0,p->sz) 外，还复制父进程 VMA 表（不复制 mmap 物理页）。
 int
 fork(void)
 {
@@ -303,6 +316,21 @@ fork(void)
 
   safestrcpy(np->name, p->name, sizeof(p->name));
 
+  // update-by-Ye: 子进程继承父进程的全部 VMA 元数据（fork_test 依赖此行为）
+  //
+  // 复制内容：addr/len/prot/flags/offset 等描述信息。
+  // 不复制物理页：子进程首次访问映射区时会各自 fault，独立 kalloc + readi。
+  // 必须 filedup(f)：子进程 VMA 持有独立 file 引用，与父进程/ofile 计数分离。
+  for(i = 0; i < NVMA; i++){
+    if(p->vmas[i].valid){
+      np->vmas[i] = p->vmas[i];
+      np->vmas[i].f = filedup(p->vmas[i].f);
+    } else {
+      np->vmas[i].valid = 0;
+      np->vmas[i].f = 0;
+    }
+  }
+
   pid = np->pid;
 
   release(&np->lock);
@@ -336,6 +364,8 @@ reparent(struct proc *p)
 // Exit the current process.  Does not return.
 // An exited process remains in the zombie state
 // until its parent calls wait().
+//
+// update-by-Ye: 进入 zombie 前调用 vmafree_all，写回 MAP_SHARED 并释放 mmap 资源。
 void
 exit(int status)
 {
@@ -343,6 +373,14 @@ exit(int status)
 
   if(p == initproc)
     panic("init exiting");
+
+  // update-by-Ye: 进程退出前释放全部 mmap 映射
+  //
+  // vmafree_all 依次：MAP_SHARED 写回 → 取消页表映射 → fileclose。
+  // 必须在关闭 ofile[] 之前调用：VMA 的 f 与 ofile 是独立引用，
+  // 但写回应在进程资源回收前完成，避免脏页丢失。
+  // proc_freepagetable 只释放 [0,p->sz)，不涵盖 p->sz 以上的 mmap 页。
+  vmafree_all(p);
 
   // Close all open files.
   for(int fd = 0; fd < NOFILE; fd++){

@@ -82,6 +82,22 @@ struct trapframe {
 
 enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
+// update-by-Ye: mmap 实验 —— 虚拟内存区域（Virtual Memory Area）
+//
+// 每个进程最多 NVMA 个并发 mmap 映射；mmap 时只在此表中记录元数据，
+// 不分配物理页。实际映射在缺页异常（vmfault）时按需建立。
+#define NVMA 16
+
+struct vma {
+  int valid;          // 该槽位是否被占用（1=有效，0=空闲）
+  uint64 addr;        // 映射区起始虚拟地址（由 vma_alloc_addr 分配）
+  uint64 len;         // 映射区长度（字节，页对齐）
+  int prot;           // 访问权限：PROT_READ | PROT_WRITE | PROT_EXEC
+  int flags;          // MAP_SHARED（写回文件）或 MAP_PRIVATE（写时复制语义，不写回）
+  struct file *f;     // 被映射的文件（mmap 时 filedup，munmap/exit 时 fileclose）
+  uint64 offset;      // 文件内起始偏移；头部 partial munmap 后需同步增加
+};
+
 // Per-process state
 struct proc {
   struct spinlock lock;
@@ -105,4 +121,5 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  struct vma vmas[NVMA];       // update-by-Ye: 本进程所有 mmap 映射的 VMA 表
 };

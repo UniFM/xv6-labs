@@ -165,8 +165,15 @@ uint64          uvmdealloc(pagetable_t, uint64, uint64);
 int             uvmcopy(pagetable_t, pagetable_t, uint64);
 void            uvmfree(pagetable_t, uint64);
 void            uvmunmap(pagetable_t, uint64, uint64, int);
+// update-by-Ye: mmap 实验 —— vm.c 中实现的 VMA 与懒分配相关接口
+void            uvmunmap_lazy(pagetable_t, uint64, uint64, int);
 void            uvmclear(pagetable_t, uint64);
 uint64          walkaddr(pagetable_t, uint64);
+struct vma*     vma_find(struct proc*, uint64);       // 按 va 查找 VMA
+uint64          vma_alloc_addr(struct proc*, uint64); // 分配 mmap 虚拟地址
+void            vma_writeback(struct proc*, struct vma*, uint64, uint64); // MAP_SHARED 写回
+void            vmafree_all(struct proc*);            // 释放进程全部 VMA
+int             vmfault(pagetable_t, uint64, int);  // 缺页处理
 int             copyout(pagetable_t, uint64, char *, uint64);
 int             copyin(pagetable_t, char *, uint64, uint64);
 int             copyinstr(pagetable_t, char *, uint64, uint64);
